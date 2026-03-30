@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Legal Compare Ground Truth",
+  "type": "object",
+  "required": [
+    "pair_id",
+    "file_a",
+    "file_b",
+    "results"
+  ],
+  "properties": {
+    "pair_id": {
+      "type": "string"
+    },
+    "file_a": {
+      "type": "string"
+    },
+    "file_b": {
+      "type": "string"
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["article", "change_type"],
+        "properties": {
+          "article": {
+            "type": "string"
+          },
+          "change_type": {
+            "type": "string",
+            "enum": ["added", "deleted", "modified"]
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
