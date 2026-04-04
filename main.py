@@ -18,7 +18,15 @@ CHROMA_DIR = "./chroma_db"
 OUTPUT_REPORT_PATH = "./output/report.json"
 COLLECTION_PREFIX = "legal_articles"
 EMBEDDING_MODEL = "bkai-foundation-models/vietnamese-bi-encoder"
-SIMILARITY_THRESHOLD = 0.6
+SIMILARITY_THRESHOLD = float(os.getenv("SIMILARITY_THRESHOLD", "0.6"))
+SIMILARITY_THRESHOLD_LARGE = float(os.getenv("SIMILARITY_THRESHOLD_LARGE", "0.55"))
+EMBED_DEVICE = os.getenv("EMBED_DEVICE", "cpu")
+BATCH_SIZE = int(os.getenv("BATCH_SIZE", "64"))
+EMBED_MAX_CHARS = int(os.getenv("EMBED_MAX_CHARS", "4000"))
+QUERY_MAX_CHARS = int(os.getenv("QUERY_MAX_CHARS", "800"))
+RETRIEVAL_TOP_K = int(os.getenv("RETRIEVAL_TOP_K", "3"))
+LARGE_CHAR_THRESHOLD = int(os.getenv("LARGE_CHAR_THRESHOLD", "500000"))
+LARGE_UNIT_THRESHOLD = int(os.getenv("LARGE_UNIT_THRESHOLD", "200"))
 
 
 def _build_file_key(file_path: str) -> str:
@@ -33,11 +41,55 @@ def validate_input_paths(file_a_path: str, file_b_path: str) -> None:
             raise ValueError(f"Input path is not a file: {path}")
 
 
+def _normalize_whitespace(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _split_text_for_embedding(text: str, max_chars: int) -> List[str]:
+    if len(text) <= max_chars:
+        return [text]
+
+    parts: List[str] = []
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", text) if p.strip()]
+    current: List[str] = []
+    current_len = 0
+
+    for p in paragraphs:
+        if len(p) > max_chars:
+            if current:
+                parts.append("\n\n".join(current))
+                current = []
+                current_len = 0
+            for i in range(0, len(p), max_chars):
+                parts.append(p[i : i + max_chars])
+            continue
+
+        projected = current_len + len(p) + (2 if current else 0)
+        if projected > max_chars and current:
+            parts.append("\n\n".join(current))
+            current = [p]
+            current_len = len(p)
+        else:
+            current.append(p)
+            current_len = projected
+
+    if current:
+        parts.append("\n\n".join(current))
+
+    return parts if parts else [text[:max_chars]]
+
+
 def parse_pdf_units(pdf_path: str) -> List[str]:
     pages: List[str] = []
     with fitz.open(pdf_path) as doc:
         for page in doc:
             pages.append(page.get_text("text") or "")
+    non_empty_chars = sum(len(_normalize_whitespace(p)) for p in pages)
+    if pages and non_empty_chars < len(pages) * 20:
+        print(
+            "[Step 1] Warning: PDF appears to have very little extractable text. "
+            "It may be scanned and require OCR."
+        )
     return pages
 
 
@@ -109,6 +161,15 @@ def clean_text(raw_text: str) -> str:
     return collapsed.strip()
 
 
+def clean_units(units: List[str]) -> List[str]:
+    cleaned: List[str] = []
+    for unit in units:
+        normalized = clean_text(unit)
+        if normalized:
+            cleaned.append(normalized)
+    return cleaned
+
+
 def _locate_article_position(article_number: str, units: List[str], unit_type: str) -> Dict[str, Any]:
     article_pattern = re.compile(rf"\bĐiều\s+{re.escape(article_number)}\b", flags=re.IGNORECASE)
     for idx, unit in enumerate(units, start=1):
@@ -162,6 +223,80 @@ def chunk_by_article(
     return chunks
 
 
+def chunk_by_article_units(
+    cleaned_units: List[str],
+    filename: str,
+    file_key: str,
+    unit_type: str,
+) -> List[Dict[str, Any]]:
+    """Chunk by article while scanning unit-by-unit to reduce memory pressure on huge docs."""
+    article_pattern = re.compile(r"(?im)^\s*Điều\s+(\d+)\s*([\.:-])?.*$")
+
+    chunks: List[Dict[str, Any]] = []
+    current_article: Optional[str] = None
+    current_parts: List[str] = []
+    current_position: Dict[str, Any] = {"unit_type": unit_type, "unit_index": None}
+
+    def flush_current() -> None:
+        nonlocal current_article, current_parts, current_position
+        if current_article and current_parts:
+            text = "\n".join(part for part in current_parts if part).strip()
+            if text:
+                chunks.append(
+                    {
+                        "file": filename,
+                        "file_key": file_key,
+                        "article": current_article,
+                        "text": text,
+                        "position": current_position,
+                    }
+                )
+        current_article = None
+        current_parts = []
+        current_position = {"unit_type": unit_type, "unit_index": None}
+
+    for unit_index, unit_text in enumerate(cleaned_units, start=1):
+        matches = list(article_pattern.finditer(unit_text))
+
+        if not matches:
+            if current_article:
+                current_parts.append(unit_text)
+            continue
+
+        prefix = unit_text[: matches[0].start()].strip()
+        if prefix and current_article:
+            current_parts.append(prefix)
+
+        for i, match in enumerate(matches):
+            article_number = match.group(1)
+            start = match.start()
+            end = matches[i + 1].start() if i + 1 < len(matches) else len(unit_text)
+            piece = unit_text[start:end].strip()
+
+            flush_current()
+            current_article = article_number
+            current_parts = [piece] if piece else []
+            current_position = {"unit_type": unit_type, "unit_index": unit_index}
+
+    flush_current()
+
+    if chunks:
+        return chunks
+
+    merged = "\n\n".join(cleaned_units).strip()
+    if not merged:
+        return []
+    return [
+        {
+            "file": filename,
+            "file_key": file_key,
+            "article": "0",
+            "text": merged,
+            "position": {"unit_type": unit_type, "unit_index": 1},
+        }
+    ]
+
+
 def align_pairs(
     chunks_a: List[Dict[str, str]], chunks_b: List[Dict[str, str]]
 ) -> List[Dict[str, Any]]:
@@ -200,7 +335,7 @@ def build_vector_db(
     """Step 5: Build or load Chroma vector DB with Vietnamese embeddings."""
     embeddings = HuggingFaceEmbeddings(
         model_name=EMBEDDING_MODEL,
-        model_kwargs={"device": "cpu"},
+        model_kwargs={"device": EMBED_DEVICE},
         encode_kwargs={"normalize_embeddings": True},
     )
 
@@ -239,24 +374,40 @@ def build_vector_db(
 
     documents: List[Document] = []
     ids: List[str] = []
+    text_cache: Dict[str, str] = {}
     for (_file_key, article), chunk in unique_chunks.items():
-        documents.append(
-            Document(
-                page_content=chunk["text"],
-                metadata={
-                    "file": chunk["file"],
-                    "file_key": chunk["file_key"],
-                    "article": article,
-                    "position_type": (chunk.get("position") or {}).get("unit_type", ""),
-                    "position_index": int((chunk.get("position") or {}).get("unit_index") or 0),
-                },
+        split_parts = _split_text_for_embedding(chunk["text"], EMBED_MAX_CHARS)
+        for part_idx, part_text in enumerate(split_parts, start=1):
+            checksum = hashlib.sha1(
+                f"{_file_key}|{article}|{part_idx}|{part_text}".encode("utf-8")
+            ).hexdigest()
+            if checksum in text_cache:
+                continue
+            text_cache[checksum] = part_text
+            documents.append(
+                Document(
+                    page_content=part_text,
+                    metadata={
+                        "file": chunk["file"],
+                        "file_key": chunk["file_key"],
+                        "article": article,
+                        "position_type": (chunk.get("position") or {}).get("unit_type", ""),
+                        "position_index": int((chunk.get("position") or {}).get("unit_index") or 0),
+                        "part_idx": part_idx,
+                    },
+                )
             )
-        )
-        ids.append(f"{_file_key}:{article}")
+            ids.append(f"{_file_key}:{article}:{part_idx}")
 
     if documents:
-        vector_db.add_documents(documents=documents, ids=ids)
-        print(f"[Step 5] Embedded and stored {len(documents)} chunks to ChromaDB.")
+        total = len(documents)
+        for i in range(0, total, BATCH_SIZE):
+            batch_docs = documents[i : i + BATCH_SIZE]
+            batch_ids = ids[i : i + BATCH_SIZE]
+            vector_db.add_documents(documents=batch_docs, ids=batch_ids)
+            done = min(i + BATCH_SIZE, total)
+            print(f"[Step 5] Embedded {done}/{total} chunks...")
+        print(f"[Step 5] Embedded and stored {total} chunks to ChromaDB.")
     else:
         print("[Step 5] No chunks available for embedding.")
 
@@ -275,25 +426,37 @@ def _to_similarity_score(raw_score: float) -> float:
 
 def _pick_retrieved_chunk(
     results: List[Tuple[Document, float]],
+    threshold: float,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[float]]:
     if not results:
         return None, None
-    doc, raw_score = results[0]
-    similarity_score = _to_similarity_score(raw_score)
-    if similarity_score < SIMILARITY_THRESHOLD:
-        return None, similarity_score
-    metadata = doc.metadata or {}
+
+    best_doc: Optional[Document] = None
+    best_score: Optional[float] = None
+    for doc, raw_score in results:
+        similarity_score = _to_similarity_score(raw_score)
+        if best_score is None or similarity_score > best_score:
+            best_score = similarity_score
+            best_doc = doc
+
+    if best_doc is None or best_score is None:
+        return None, None
+
+    if best_score < threshold:
+        return None, best_score
+
+    metadata = best_doc.metadata or {}
     return (
         {
             "file": str(metadata.get("file", "")),
             "article": str(metadata.get("article", "")),
-            "text": doc.page_content,
+            "text": best_doc.page_content,
             "position": {
                 "unit_type": str(metadata.get("position_type", "")),
                 "unit_index": int(metadata.get("position_index", 0)) or None,
             },
         },
-        similarity_score,
+        best_score,
     )
 
 
@@ -310,11 +473,34 @@ def _fallback_analysis(chunk_a: Optional[Dict[str, Any]], chunk_b: Optional[Dict
         )
     if chunk_a and chunk_b:
         return (
-            "Khong the goi Local LLM, tra ve ket qua fallback. "
+            "Khong the goi Local LLM. Chi xac nhan co khac biet trong noi dung Dieu khoan. "
             f"[Nguồn: {chunk_a['file']} | Điều {chunk_a['article']}] "
             f"[Nguồn: {chunk_b['file']} | Điều {chunk_b['article']}]"
         )
     return "Không đủ dữ liệu để kết luận"
+
+
+def _enforce_brief_diff_only(analysis: str) -> str:
+    text = re.sub(r"\s+", " ", (analysis or "")).strip()
+    if not text:
+        return "Không đủ dữ liệu để kết luận"
+
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+    filtered = [
+        s
+        for s in sentences
+        if not re.search(r"giống nhau|điểm giống|tương đồng", s, flags=re.IGNORECASE)
+    ]
+
+    picked = filtered if filtered else sentences
+    brief = " ".join(picked[:3]).strip()
+    if len(brief) > 420:
+        brief = brief[:420].rsplit(" ", 1)[0].strip() + "..."
+
+    brief = re.sub(r"\b\d+\.$", "", brief).strip()
+    brief = re.sub(r"[:;,-]\s*$", "", brief).strip()
+
+    return brief if brief else "Không đủ dữ liệu để kết luận"
 
 
 def call_llm_compare(
@@ -327,17 +513,18 @@ def call_llm_compare(
         "Ban la tro ly phap ly. Quy tac bat buoc:\n"
         "1) Chi duoc tra loi dua tren 2 doan van ban da cung cap.\n"
         "2) Khong duoc su dung kien thuc ben ngoai.\n"
-        "3) Moi ket luan phai co dan chung theo mau [Nguồn: <file> | Điều <number>].\n"
+        "3) CHI neu diem khac nhau quan trong, KHONG neu diem giong nhau.\n"
         "4) Neu mot ben null, phai noi ro dieu khoan chi ton tai trong 1 van ban.\n"
         "5) Neu khong du thong tin, tra loi dung cau: Không đủ dữ liệu để kết luận.\n"
-        "6) Tra loi bang tieng Viet."
+        "6) Tra loi toi da 3 cau, ngan gon, bang tieng Viet.\n"
+        "7) Ket thuc bang dan chung theo mau [Nguồn: <file> | Điều <number>]."
     )
 
     context_a = chunk_a["text"] if chunk_a else "NULL"
     context_b = chunk_b["text"] if chunk_b else "NULL"
 
     user_message = (
-        "So sanh 2 dieu khoan sau va neu diem giong/khac biet quan trong.\n\n"
+        "Tom tat NGAN GON chi ve DIEM KHAC NHAU quan trong giua 2 dieu khoan sau.\n\n"
         f"[Chunk A]\n{context_a}\n\n"
         f"[Chunk B]\n{context_b}\n"
     )
@@ -349,7 +536,8 @@ def call_llm_compare(
                 ("human", user_message),
             ]
         )
-        return response.content if isinstance(response.content, str) else str(response.content)
+        content = response.content if isinstance(response.content, str) else str(response.content)
+        return _enforce_brief_diff_only(content)
     except Exception as exc:
         print(f"[Step 7] Warning: cannot call Ollama ({exc}). Use fallback analysis.")
         return _fallback_analysis(chunk_a, chunk_b)
@@ -360,21 +548,22 @@ def safe_compare(
     vector_db: Chroma,
     file_key_a: str,
     file_key_b: str,
+    similarity_threshold: float,
 ) -> Dict[str, Any]:
     """Step 6: Retrieve top chunks safely with threshold gating before LLM."""
     results_a = vector_db.similarity_search_with_score(
         query=query,
-        k=1,
+        k=RETRIEVAL_TOP_K,
         filter={"file_key": file_key_a},
     )
     results_b = vector_db.similarity_search_with_score(
         query=query,
-        k=1,
+        k=RETRIEVAL_TOP_K,
         filter={"file_key": file_key_b},
     )
 
-    best_a, score_a = _pick_retrieved_chunk(results_a)
-    best_b, score_b = _pick_retrieved_chunk(results_b)
+    best_a, score_a = _pick_retrieved_chunk(results_a, similarity_threshold)
+    best_b, score_b = _pick_retrieved_chunk(results_b, similarity_threshold)
 
     if best_a is None and best_b is None:
         return {
@@ -412,6 +601,27 @@ def safe_compare(
     }
 
 
+def _short_query(article: str, text_a: str, text_b: str) -> str:
+    base = text_a or text_b or f"Dieu {article}"
+    if len(base) <= QUERY_MAX_CHARS:
+        return base
+    prefix = base[:QUERY_MAX_CHARS].strip()
+    if article and article.isdigit() and f"Điều {article}" not in prefix:
+        return f"Điều {article}\n{prefix}"
+    return prefix
+
+
+def _detect_mode(parsed_a: Dict[str, Any], parsed_b: Dict[str, Any], forced_mode: str) -> str:
+    if forced_mode in {"small", "large"}:
+        return forced_mode
+
+    total_chars = len(parsed_a["raw_text"]) + len(parsed_b["raw_text"])
+    total_units = len(parsed_a["units"]) + len(parsed_b["units"])
+    if total_chars > LARGE_CHAR_THRESHOLD or total_units > LARGE_UNIT_THRESHOLD:
+        return "large"
+    return "small"
+
+
 def generate_report(
     aligned_pairs: List[Dict[str, Any]],
     vector_db: Chroma,
@@ -419,6 +629,7 @@ def generate_report(
     file_b: str,
     file_key_a: str,
     file_key_b: str,
+    similarity_threshold: float,
 ) -> Dict[str, Any]:
     """Step 8: Generate full report for non-identical aligned pairs."""
     report: Dict[str, Any] = {
@@ -455,12 +666,13 @@ def generate_report(
         else:
             change_type = "modified"
 
-        query = text_a or text_b or f"Dieu {pair['article']}"
+        query = _short_query(pair["article"], text_a, text_b)
         compared = safe_compare(
             query=query,
             vector_db=vector_db,
             file_key_a=file_key_a,
             file_key_b=file_key_b,
+            similarity_threshold=similarity_threshold,
         )
 
         report["results"].append(
@@ -472,8 +684,8 @@ def generate_report(
                 "citation_b": compared.get("citation_b"),
                 "position_a": (chunk_a or {}).get("position"),
                 "position_b": (chunk_b or {}).get("position"),
-                "evidence_a": text_a[:500] if text_a else None,
-                "evidence_b": text_b[:500] if text_b else None,
+                "evidence_a": text_a if text_a else None,
+                "evidence_b": text_b if text_b else None,
             }
         )
         report["metrics"]["change_type_counts"][change_type] += 1
@@ -495,7 +707,12 @@ def generate_report(
     return report
 
 
-def run_pipeline(file_a_path: str, file_b_path: str, reindex: bool = False) -> Dict[str, Any]:
+def run_pipeline(
+    file_a_path: str,
+    file_b_path: str,
+    reindex: bool = False,
+    mode: str = "auto",
+) -> Dict[str, Any]:
     validate_input_paths(file_a_path, file_b_path)
     file_a_name = os.path.basename(file_a_path)
     file_b_name = os.path.basename(file_b_path)
@@ -506,25 +723,55 @@ def run_pipeline(file_a_path: str, file_b_path: str, reindex: bool = False) -> D
     parsed_a = parse_document(file_a_path)
     parsed_b = parse_document(file_b_path)
 
-    print("[Step 2] Clean text...")
-    clean_a = clean_text(parsed_a["raw_text"])
-    clean_b = clean_text(parsed_b["raw_text"])
+    detected_mode = _detect_mode(parsed_a, parsed_b, mode)
+    print(
+        "[Step 1] Mode:",
+        detected_mode,
+        f"(chars={len(parsed_a['raw_text']) + len(parsed_b['raw_text'])}, "
+        f"units={len(parsed_a['units']) + len(parsed_b['units'])})",
+    )
 
-    print("[Step 3] Chunk by article...")
-    chunks_a = chunk_by_article(
-        clean_a,
-        file_a_name,
-        file_key=file_a_key,
-        units=parsed_a["units"],
-        unit_type=parsed_a["unit_type"],
-    )
-    chunks_b = chunk_by_article(
-        clean_b,
-        file_b_name,
-        file_key=file_b_key,
-        units=parsed_b["units"],
-        unit_type=parsed_b["unit_type"],
-    )
+    print("[Step 2] Clean text...")
+    if detected_mode == "large":
+        cleaned_units_a = clean_units(parsed_a["units"])
+        cleaned_units_b = clean_units(parsed_b["units"])
+        clean_a = "\n\n".join(cleaned_units_a)
+        clean_b = "\n\n".join(cleaned_units_b)
+
+        print("[Step 3] Chunk by article (unit-stream mode)...")
+        chunks_a = chunk_by_article_units(
+            cleaned_units_a,
+            file_a_name,
+            file_key=file_a_key,
+            unit_type=parsed_a["unit_type"],
+        )
+        chunks_b = chunk_by_article_units(
+            cleaned_units_b,
+            file_b_name,
+            file_key=file_b_key,
+            unit_type=parsed_b["unit_type"],
+        )
+        similarity_threshold = SIMILARITY_THRESHOLD_LARGE
+    else:
+        clean_a = clean_text(parsed_a["raw_text"])
+        clean_b = clean_text(parsed_b["raw_text"])
+
+        print("[Step 3] Chunk by article...")
+        chunks_a = chunk_by_article(
+            clean_a,
+            file_a_name,
+            file_key=file_a_key,
+            units=parsed_a["units"],
+            unit_type=parsed_a["unit_type"],
+        )
+        chunks_b = chunk_by_article(
+            clean_b,
+            file_b_name,
+            file_key=file_b_key,
+            units=parsed_b["units"],
+            unit_type=parsed_b["unit_type"],
+        )
+        similarity_threshold = SIMILARITY_THRESHOLD
 
     print("[Step 4] Align pairs...")
     aligned_pairs = align_pairs(chunks_a, chunks_b)
@@ -541,6 +788,7 @@ def run_pipeline(file_a_path: str, file_b_path: str, reindex: bool = False) -> D
         file_b_name,
         file_key_a=file_a_key,
         file_key_b=file_b_key,
+        similarity_threshold=similarity_threshold,
     )
     return report
 
@@ -556,12 +804,19 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Force rebuild Chroma collection for this document pair.",
     )
+    parser.add_argument(
+        "--mode",
+        choices=["small", "large", "auto"],
+        default="auto",
+        help="Document processing mode. Use auto to detect small/large by size heuristics.",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    run_pipeline(args.file_a, args.file_b, reindex=args.reindex)
+    report = run_pipeline(args.file_a, args.file_b, reindex=args.reindex, mode=args.mode)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
