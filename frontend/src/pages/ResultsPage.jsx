@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAppState } from '../state';
 
@@ -15,14 +15,33 @@ export default function ResultsPage() {
   const leftDocName = selectedDocs[0]?.name || report.file_a;
   const rightDocName = selectedDocs[1]?.name || report.file_b;
 
-  const fullA = useMemo(() => buildPseudoFullDoc(report.results, 'evidence_a'), [report.results]);
-  const fullB = useMemo(() => buildPseudoFullDoc(report.results, 'evidence_b'), [report.results]);
+  const fullA = useMemo(() => buildViewerEntries(report, 'a'), [report]);
+  const fullB = useMemo(() => buildViewerEntries(report, 'b'), [report]);
+
+  const leftAnchorMap = useMemo(
+    () => buildAnchorMap(report.results, 'a', fullA.entries.length),
+    [report.results, fullA.entries.length]
+  );
+  const rightAnchorMap = useMemo(
+    () => buildAnchorMap(report.results, 'b', fullB.entries.length),
+    [report.results, fullB.entries.length]
+  );
 
   const jumpToChange = (index) => {
     setActiveIndex(index);
-    leftRefs.current[index]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    rightRefs.current[index]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
+
+  useEffect(() => {
+    const leftAnchor = leftAnchorMap[activeIndex];
+    const rightAnchor = rightAnchorMap[activeIndex];
+
+    if (Number.isInteger(leftAnchor) && leftRefs.current[leftAnchor]) {
+      leftRefs.current[leftAnchor].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    if (Number.isInteger(rightAnchor) && rightRefs.current[rightAnchor]) {
+      rightRefs.current[rightAnchor].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeIndex, leftAnchorMap, rightAnchorMap]);
 
   return (
     <div className="result-layout">
@@ -51,14 +70,15 @@ export default function ResultsPage() {
         <article className="panel viewer">
           <h4>{leftDocName}</h4>
           <div className="doc-content">
-            {fullA.map((entry, index) => (
+            {fullA.entries.map((entry, index) => (
               <p
                 key={`a-${entry.article}-${index}`}
                 ref={(el) => {
                   leftRefs.current[index] = el;
                 }}
-                className={index === activeIndex ? 'highlight' : ''}
+                className={leftAnchorMap[activeIndex] === index ? 'highlight' : ''}
               >
+                {fullA.isFullText && <span className="unit-label">¶{index + 1}</span>}
                 {entry.text}
               </p>
             ))}
@@ -68,14 +88,15 @@ export default function ResultsPage() {
         <article className="panel viewer">
           <h4>{rightDocName}</h4>
           <div className="doc-content">
-            {fullB.map((entry, index) => (
+            {fullB.entries.map((entry, index) => (
               <p
                 key={`b-${entry.article}-${index}`}
                 ref={(el) => {
                   rightRefs.current[index] = el;
                 }}
-                className={index === activeIndex ? 'highlight' : ''}
+                className={rightAnchorMap[activeIndex] === index ? 'highlight' : ''}
               >
+                {fullB.isFullText && <span className="unit-label">¶{index + 1}</span>}
                 {entry.text}
               </p>
             ))}
@@ -86,9 +107,47 @@ export default function ResultsPage() {
   );
 }
 
-function buildPseudoFullDoc(results, field) {
-  return results.map((item) => ({
-    article: item.article,
-    text: `Điều ${item.article}: ${item[field]}`,
-  }));
+function buildViewerEntries(report, side) {
+  const unitCandidates = [
+    report[`document_${side}_units`],
+    report[`units_${side}`],
+    report[side === 'a' ? 'full_text_units_a' : 'full_text_units_b'],
+  ];
+
+  const units = unitCandidates.find((value) => Array.isArray(value) && value.length > 0);
+  if (units) {
+    return {
+      isFullText: true,
+      entries: units.map((text, index) => ({
+        article: `${index + 1}`,
+        text,
+      })),
+    };
+  }
+
+  const field = side === 'a' ? 'evidence_a' : 'evidence_b';
+  return {
+    isFullText: false,
+    entries: report.results.map((item) => ({
+      article: item.article,
+      text: `Điều ${item.article}: ${item[field]}`,
+    })),
+  };
+}
+
+function buildAnchorMap(results, side, entryCount) {
+  return results.map((item, resultIndex) => {
+    const topLevelPosition = item[`position_${side}`];
+    const citationPosition = item[`citation_${side}`]?.position;
+    const unitIndex = Number(topLevelPosition?.unit_index ?? citationPosition?.unit_index);
+
+    if (Number.isInteger(unitIndex) && unitIndex > 0) {
+      const zeroBasedIndex = unitIndex - 1;
+      if (zeroBasedIndex >= 0 && zeroBasedIndex < entryCount) {
+        return zeroBasedIndex;
+      }
+    }
+
+    return resultIndex < entryCount ? resultIndex : null;
+  });
 }

@@ -296,6 +296,14 @@ input {
   border-radius: 8px;
 }
 
+.unit-label {
+  display: inline-block;
+  min-width: 44px;
+  margin-right: 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
 .doc-content p.highlight {
   background: #fef3c7;
   outline: 1px solid #fbbf24;

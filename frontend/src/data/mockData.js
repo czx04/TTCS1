@@ -53,6 +53,8 @@ export const mockReport = {
       modified: 2,
     },
   },
+  document_a_units: buildMockDocUnits('a'),
+  document_b_units: buildMockDocUnits('b'),
 };
 
 export const mockDocuments = [
@@ -84,3 +86,22 @@ export const mockDocuments = [
     source: 'seed',
   },
 ];
+
+function buildMockDocUnits(side) {
+  const units = Array.from({ length: 220 }, (_, index) => {
+    const paragraphNo = index + 1;
+    return `Đoạn ${paragraphNo}: Nội dung chuẩn của tài liệu ${side === 'a' ? 'real.docx' : 'fake.docx'}.`;
+  });
+
+  units[84] =
+    side === 'a'
+      ? 'Điều 7... 3. Chủ tịch Ủy ban nhân dân cấp tỉnh chịu trách nhiệm đối với việc quản lý đất chưa sử dụng tại các đảo chưa giao cho đơn vị hành chính cấp huyện, cấp xã quản lý.'
+      : 'Điều 7... 3. Chủ tịch Ủy ban nhân dân cấp Huyện chịu trách nhiệm đối với việc quản lý đất chưa sử dụng tại các đảo chưa giao cho đơn vị hành chính cấp huyện, cấp xã quản lý.';
+
+  units[169] =
+    side === 'a'
+      ? 'Điều 16... a) Giao đất ở trong hạn mức và được miễn, giảm tiền sử dụng đất.'
+      : 'Điều 16... a) Giao đất ở trong hạn mức và không được miễn, giảm tiền sử dụng đất.';
+
+  return units;
+}
