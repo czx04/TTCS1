@@ -1,19 +1,77 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import DocumentBadge from '../components/DocumentBadge';
 import { useAppState } from '../state';
 
+const API = "http://localhost:8000";
+
 export default function DocumentsPage() {
   const fileInputRef = useRef(null);
   const navigate = useNavigate();
-  const { documents, addUploadedFiles, selectedDocIds, toggleSelectDoc } = useAppState();
+  const { documents, addUploadedFiles, selectedDocIds, toggleSelectDoc, setDocumentsFromServer } = useAppState();
 
   const openFileDialog = () => fileInputRef.current?.click();
 
-  const onFilesChosen = (event) => {
+  useEffect(() => {
+    const fetchDocs = async () => {
+      try {
+        const token = localStorage.getItem("access_token");
+
+        const res = await fetch(`${API}/documents`, {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        });
+
+        const data = await res.json();
+
+        if (Array.isArray(data)) {
+          setDocumentsFromServer(data);
+        }
+      } catch (err) {
+        console.error("Load documents error:", err);
+      }
+    };
+
+    fetchDocs();
+  }, []);
+
+  // const onFilesChosen = (event) => {
+  //   const files = Array.from(event.target.files || []);
+  //   if (!files.length) return;
+  //   addUploadedFiles(files);
+  //   event.target.value = '';
+  // };
+
+  const onFilesChosen = async (event) => {
     const files = Array.from(event.target.files || []);
     if (!files.length) return;
-    addUploadedFiles(files);
+
+    try {
+      const token = localStorage.getItem("access_token");
+
+      const formData = new FormData();
+      files.forEach((file) => {
+        formData.append("files", file);
+      });
+
+      const res = await fetch(`${API}/documents/upload`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`
+        },
+        body: formData
+      });
+
+      const data = await res.json();
+
+      // 👉 backend trả về list document
+      addUploadedFiles(data);
+
+    } catch (err) {
+      console.error("Upload error:", err);
+    }
+
     event.target.value = '';
   };
 
@@ -38,7 +96,7 @@ export default function DocumentsPage() {
       <section className="panel">
         <div className="panel-head">
           <h3>Quản lý tài liệu</h3>
-          <button className="secondary-btn" onClick={() => navigate('/compare')}>
+          <button className="secondary-btn" onClick={() => navigate('/compare')} disabled={selectedDocIds.length < 2}>
             Sang màn Compare
           </button>
         </div>

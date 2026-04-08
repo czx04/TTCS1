@@ -31,7 +31,7 @@ LARGE_UNIT_THRESHOLD = int(os.getenv("LARGE_UNIT_THRESHOLD", "200"))
 
 def _build_file_key(file_path: str) -> str:
     return hashlib.sha1(os.path.abspath(file_path).encode("utf-8")).hexdigest()[:12]
-
+# Done
 
 def validate_input_paths(file_a_path: str, file_b_path: str) -> None:
     for path in (file_a_path, file_b_path):
@@ -39,11 +39,11 @@ def validate_input_paths(file_a_path: str, file_b_path: str) -> None:
             raise FileNotFoundError(f"Input file not found: {path}")
         if not os.path.isfile(path):
             raise ValueError(f"Input path is not a file: {path}")
-
+# Done
 
 def _normalize_whitespace(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
-
+# Done
 
 def _split_text_for_embedding(text: str, max_chars: int) -> List[str]:
     if len(text) <= max_chars:
@@ -77,7 +77,7 @@ def _split_text_for_embedding(text: str, max_chars: int) -> List[str]:
         parts.append("\n\n".join(current))
 
     return parts if parts else [text[:max_chars]]
-
+# Done
 
 def parse_pdf_units(pdf_path: str) -> List[str]:
     pages: List[str] = []
@@ -91,19 +91,19 @@ def parse_pdf_units(pdf_path: str) -> List[str]:
             "It may be scanned and require OCR."
         )
     return pages
-
+# Done
 
 def parse_docx_units(docx_path: str) -> List[str]:
     doc = DocxReader(docx_path)
     return [p.text.strip() for p in doc.paragraphs if p.text and p.text.strip()]
-
+# Done
 
 def parse_txt_units(txt_path: str) -> List[str]:
     with open(txt_path, "r", encoding="utf-8") as f:
         data = f.read()
     chunks = [part.strip() for part in re.split(r"\n\s*\n", data) if part.strip()]
     return chunks if chunks else [data]
-
+# Done
 
 def parse_document(file_path: str) -> Dict[str, Any]:
     """Step 1: Parse one document and return raw text + structural units for position mapping."""
@@ -126,7 +126,7 @@ def parse_document(file_path: str) -> Dict[str, Any]:
         "unit_type": unit_type,
         "ext": ext,
     }
-
+# Done
 
 def clean_text(raw_text: str) -> str:
     """Step 2: Clean extracted text with legal-specific regex rules."""
@@ -159,7 +159,7 @@ def clean_text(raw_text: str) -> str:
     collapsed = re.sub(r"[ \t]+", " ", collapsed)
     collapsed = re.sub(r"\n{3,}", "\n\n", collapsed)
     return collapsed.strip()
-
+# Done
 
 def clean_units(units: List[str]) -> List[str]:
     cleaned: List[str] = []
@@ -168,7 +168,7 @@ def clean_units(units: List[str]) -> List[str]:
         if normalized:
             cleaned.append(normalized)
     return cleaned
-
+# Done
 
 def _locate_article_position(article_number: str, units: List[str], unit_type: str) -> Dict[str, Any]:
     article_pattern = re.compile(rf"\bĐiều\s+{re.escape(article_number)}\b", flags=re.IGNORECASE)
@@ -176,7 +176,7 @@ def _locate_article_position(article_number: str, units: List[str], unit_type: s
         if article_pattern.search(unit):
             return {"unit_type": unit_type, "unit_index": idx}
     return {"unit_type": unit_type, "unit_index": None}
-
+# Done
 
 def chunk_by_article(
     cleaned_text: str,
@@ -221,7 +221,7 @@ def chunk_by_article(
         )
 
     return chunks
-
+#Done
 
 def chunk_by_article_units(
     cleaned_units: List[str],
@@ -295,7 +295,7 @@ def chunk_by_article_units(
             "position": {"unit_type": unit_type, "unit_index": 1},
         }
     ]
-
+# Done
 
 def align_pairs(
     chunks_a: List[Dict[str, str]], chunks_b: List[Dict[str, str]]
@@ -319,13 +319,13 @@ def align_pairs(
             }
         )
     return aligned
-
+# Done
 
 def _build_collection_name(file_a_path: str, file_b_path: str) -> str:
     key = "|".join(sorted([os.path.abspath(file_a_path), os.path.abspath(file_b_path)]))
     digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
     return f"{COLLECTION_PREFIX}_{digest}"
-
+#Done
 
 def build_vector_db(
     aligned_pairs: List[Dict[str, Any]],
@@ -412,6 +412,7 @@ def build_vector_db(
         print("[Step 5] No chunks available for embedding.")
 
     return vector_db
+#Done
 
 
 def _to_similarity_score(raw_score: float) -> float:
@@ -422,7 +423,7 @@ def _to_similarity_score(raw_score: float) -> float:
     if similarity > 1:
         return 1.0
     return similarity
-
+# Done
 
 def _pick_retrieved_chunk(
     results: List[Tuple[Document, float]],
@@ -458,7 +459,7 @@ def _pick_retrieved_chunk(
         },
         best_score,
     )
-
+# Done
 
 def _fallback_analysis(chunk_a: Optional[Dict[str, Any]], chunk_b: Optional[Dict[str, Any]]) -> str:
     if chunk_a and not chunk_b:
@@ -478,7 +479,7 @@ def _fallback_analysis(chunk_a: Optional[Dict[str, Any]], chunk_b: Optional[Dict
             f"[Nguồn: {chunk_b['file']} | Điều {chunk_b['article']}]"
         )
     return "Không đủ dữ liệu để kết luận"
-
+# Done
 
 def _enforce_brief_diff_only(analysis: str) -> str:
     text = re.sub(r"\s+", " ", (analysis or "")).strip()
@@ -501,7 +502,7 @@ def _enforce_brief_diff_only(analysis: str) -> str:
     brief = re.sub(r"[:;,-]\s*$", "", brief).strip()
 
     return brief if brief else "Không đủ dữ liệu để kết luận"
-
+# Done
 
 def call_llm_compare(
     chunk_a: Optional[Dict[str, Any]], chunk_b: Optional[Dict[str, Any]]
@@ -541,7 +542,7 @@ def call_llm_compare(
     except Exception as exc:
         print(f"[Step 7] Warning: cannot call Ollama ({exc}). Use fallback analysis.")
         return _fallback_analysis(chunk_a, chunk_b)
-
+# Done
 
 def safe_compare(
     query: str,
@@ -599,7 +600,7 @@ def safe_compare(
         "score_a": score_a,
         "score_b": score_b,
     }
-
+#Done
 
 def _short_query(article: str, text_a: str, text_b: str) -> str:
     base = text_a or text_b or f"Dieu {article}"
@@ -609,7 +610,8 @@ def _short_query(article: str, text_a: str, text_b: str) -> str:
     if article and article.isdigit() and f"Điều {article}" not in prefix:
         return f"Điều {article}\n{prefix}"
     return prefix
-
+# Done
+# Check trùng lặp ở pipeline.py và retriever.py
 
 def _detect_mode(parsed_a: Dict[str, Any], parsed_b: Dict[str, Any], forced_mode: str) -> str:
     if forced_mode in {"small", "large"}:
@@ -620,7 +622,7 @@ def _detect_mode(parsed_a: Dict[str, Any], parsed_b: Dict[str, Any], forced_mode
     if total_chars > LARGE_CHAR_THRESHOLD or total_units > LARGE_UNIT_THRESHOLD:
         return "large"
     return "small"
-
+#Done
 
 def generate_report(
     aligned_pairs: List[Dict[str, Any]],
@@ -705,7 +707,7 @@ def generate_report(
         report["skipped_identical"],
     )
     return report
-
+#Done
 
 def run_pipeline(
     file_a_path: str,
@@ -791,7 +793,7 @@ def run_pipeline(
         similarity_threshold=similarity_threshold,
     )
     return report
-
+# Done
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -811,7 +813,7 @@ def parse_args() -> argparse.Namespace:
         help="Document processing mode. Use auto to detect small/large by size heuristics.",
     )
     return parser.parse_args()
-
+# Check
 
 def main() -> None:
     args = parse_args()

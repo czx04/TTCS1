@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAppState } from '../state';
+import { getDiffParts } from '../utils/diff';
+import DiffText from '../components/DiffText';
 
 export default function ResultsPage() {
   const { report, selectedDocIds, selectedDocs } = useAppState();
   const [activeIndex, setActiveIndex] = useState(0);
   const leftRefs = useRef([]);
   const rightRefs = useRef([]);
+
+  if (!report) {
+    return <Navigate to="/compare" replace />;
+  }
 
   if (selectedDocIds.length < 2) {
     return <Navigate to="/compare" replace />;
@@ -19,12 +25,12 @@ export default function ResultsPage() {
   const fullB = useMemo(() => buildViewerEntries(report, 'b'), [report]);
 
   const leftAnchorMap = useMemo(
-    () => buildAnchorMap(report.results, 'a', fullA.entries.length),
-    [report.results, fullA.entries.length]
+    () => buildAnchorMap(report.results || [], 'a', fullA.entries.length),
+    [report, fullA.entries.length]
   );
   const rightAnchorMap = useMemo(
-    () => buildAnchorMap(report.results, 'b', fullB.entries.length),
-    [report.results, fullB.entries.length]
+    () => buildAnchorMap(report.results || [], 'b', fullB.entries.length),
+    [report, fullB.entries.length]
   );
 
   const jumpToChange = (index) => {
@@ -46,21 +52,26 @@ export default function ResultsPage() {
   return (
     <div className="result-layout">
       <section className="panel result-summary">
-        <h3>Phần khác nhau ({report.results.length})</h3>
+        <h3>Phần khác nhau ({report.results?.length || 0})</h3>
         <div className="metrics-row">
-          <span>Tổng chunk: {report.total}</span>
-          <span>So sánh: {report.compared}</span>
-          <span>Giống nhau: {report.skipped_identical}</span>
+          <span>Tổng chunk: {report.total || 0}</span>
+          <span>So sánh: {report.compared || 0}</span>
+          <span>Giống nhau: {report.skipped_identical || 0}</span>
         </div>
         <div className="changes-list">
-          {report.results.map((item, index) => (
+          {(report.results || []).map((item, index) => (
             <button
               key={`${item.article}-${index}`}
               className={`change-item ${activeIndex === index ? 'active' : ''}`}
               onClick={() => jumpToChange(index)}
             >
               <strong>Điều {item.article}</strong>
-              <p>{item.analysis}</p>
+              <p>
+                {item.change_type === 'added' && '🟢 '}
+                {item.change_type === 'deleted' && '🔴 '}
+                {item.change_type === 'modified' && '🟡 '}
+                {item.analysis}
+              </p>
             </button>
           ))}
         </div>
@@ -70,36 +81,79 @@ export default function ResultsPage() {
         <article className="panel viewer">
           <h4>{leftDocName}</h4>
           <div className="doc-content">
-            {fullA.entries.map((entry, index) => (
-              <p
-                key={`a-${entry.article}-${index}`}
-                ref={(el) => {
-                  leftRefs.current[index] = el;
-                }}
-                className={leftAnchorMap[activeIndex] === index ? 'highlight' : ''}
-              >
-                {fullA.isFullText && <span className="unit-label">¶{index + 1}</span>}
-                {entry.text}
+            {fullA.entries.map((entry, index) => {
+              const item = report.results.find(r => r.article === entry.article);
+
+              return (
+                <p
+                  key={`a-${entry.article}-${index}`}
+                  ref={(el) => {
+                    leftRefs.current[index] = el;
+                  }}
+                  className={`
+                    ${leftAnchorMap[activeIndex] === index ? 'highlight' : ''}
+                    ${item?.change_type === 'added' ? 'block-added' : ''}
+                    ${item?.change_type === 'deleted' ? 'block-removed' : ''}
+                  `}
+                >
+                  {fullA.isFullText && (
+                      <span className="unit-label">¶{index + 1}</span>
+                  )}
+
+                  {(() => {
+                    if (item?.change_type === 'added') {
+                      return <span className="diff-removed">Không tồn tại</span>;
+                    }
+
+                    return <span>{entry.rawText}</span>;
+                  })()}
               </p>
-            ))}
+            );
+          })}
           </div>
         </article>
 
         <article className="panel viewer">
           <h4>{rightDocName}</h4>
           <div className="doc-content">
-            {fullB.entries.map((entry, index) => (
-              <p
-                key={`b-${entry.article}-${index}`}
-                ref={(el) => {
-                  rightRefs.current[index] = el;
-                }}
-                className={rightAnchorMap[activeIndex] === index ? 'highlight' : ''}
-              >
-                {fullB.isFullText && <span className="unit-label">¶{index + 1}</span>}
-                {entry.text}
-              </p>
-            ))}
+            {fullB.entries.map((entry, index) => {
+              const item = report.results.find(r => r.article === entry.article);
+
+              return (
+                <p
+                  key={`b-${entry.article}-${index}`}
+                  ref={(el) => {
+                    rightRefs.current[index] = el;
+                  }}
+                  className={`
+                    ${rightAnchorMap[activeIndex] === index ? 'highlight' : ''}
+                    ${item?.change_type === 'added' ? 'block-added' : ''}
+                    ${item?.change_type === 'deleted' ? 'block-removed' : ''}
+                  `}
+                >
+                  {fullB.isFullText && (
+                    <span className="unit-label">¶{index + 1}</span>
+                  )}
+
+                  {(() => {
+                    if (item?.change_type === 'added') {
+                      return <span className="diff-added">{entry.rawText}</span>;
+                    }
+
+                    if (item?.change_type === 'deleted') {
+                      return <span className="diff-removed">Không tồn tại</span>;
+                    }
+
+                    const other = fullA.entries.find(e => e.article === entry.article);
+                    const otherSide = other?.rawText || '';
+
+                    const parts = getDiffParts(otherSide, entry.rawText);
+
+                    return <DiffText parts={parts} />;
+                  })()}
+                </p>
+              );
+            })}
           </div>
         </article>
       </section>
@@ -128,24 +182,25 @@ function buildViewerEntries(report, side) {
   const field = side === 'a' ? 'evidence_a' : 'evidence_b';
   return {
     isFullText: false,
-    entries: report.results.map((item) => ({
-      article: item.article,
-      text: `Điều ${item.article}: ${item[field]}`,
-    })),
+    entries: report.results.map((item) => {
+      const text = item[field];
+
+      return {
+        article: item.article,
+        rawText: text || '',
+        displayText: text
+          ? `Điều ${item.article}: ${text}`
+          : 'Không tồn tại',
+      };
+    }),
   };
 }
 
 function buildAnchorMap(results, side, entryCount) {
   return results.map((item, resultIndex) => {
-    const topLevelPosition = item[`position_${side}`];
-    const citationPosition = item[`citation_${side}`]?.position;
-    const unitIndex = Number(topLevelPosition?.unit_index ?? citationPosition?.unit_index);
-
-    if (Number.isInteger(unitIndex) && unitIndex > 0) {
-      const zeroBasedIndex = unitIndex - 1;
-      if (zeroBasedIndex >= 0 && zeroBasedIndex < entryCount) {
-        return zeroBasedIndex;
-      }
+    const indexByArticle = results.findIndex(r => r.article === item.article);
+    if (indexByArticle !== -1 && indexByArticle < entryCount) {
+      return indexByArticle;
     }
 
     return resultIndex < entryCount ? resultIndex : null;

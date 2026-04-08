@@ -375,3 +375,29 @@ input {
     grid-template-columns: 1fr;
   }
 }
+
+.diff-added {
+  background-color: #d4f8d4;
+  color: #065f46;
+}
+
+.diff-removed {
+  background-color: #ffd6d6;
+  color: #7f1d1d;
+  text-decoration: line-through;
+}
+
+.diff-normal {
+  color: #333;
+}
+
+.block-added {
+  background: #ecfdf5;
+  border-left: 4px solid #10b981;
+  z-index: 99;
+}
+
+.block-removed {
+  background: #fef2f2;
+  border-left: 4px solid #ef4444;
+}
