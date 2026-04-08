@@ -30,7 +30,6 @@ export default function LoginPage() {
     <div className="login-screen">
       <div className="login-card">
         <h1>Đăng nhập hệ thống so sánh văn bản</h1>
-        <p>Frontend đang chạy mock cứng để chờ backend tích hợp API.</p>
         <form onSubmit={handleSubmit} className="login-form">
           <label>Email</label>
           <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" />
