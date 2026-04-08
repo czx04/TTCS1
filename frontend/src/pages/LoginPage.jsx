@@ -9,15 +9,22 @@ export default function LoginPage() {
   const { login } = useAppState();
   const navigate = useNavigate();
 
-  const handleSubmit = (event) => {
-    event.preventDefault();
-    if (!email.trim() || !password.trim()) {
-      setError('Vui lòng nhập đầy đủ email và mật khẩu.');
-      return;
-    }
-    login();
-    navigate('/documents');
-  };
+  const handleSubmit = async (e) => {
+  e.preventDefault();
+
+  const res = await fetch("http://localhost:8000/auth/login", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ email, password })
+  });
+
+  const data = await res.json();
+
+  localStorage.setItem("access_token", data.access_token);
+
+  login();
+  navigate('/documents');
+};
 
   return (
     <div className="login-screen">
