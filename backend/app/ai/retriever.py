@@ -134,7 +134,7 @@ def call_llm_compare(
     chunk_a: Optional[Dict[str, Any]], chunk_b: Optional[Dict[str, Any]]
 ) -> str:
     """Step 7: Build strict grounding prompt and call local ChatOllama model."""
-    llm = ChatOllama(model="qwen2.5:7b-instruct-q8_0", base_url="http://localhost:11434", temperature=0.1)
+    llm = ChatOllama(model=OLLAMA_MODEL, base_url=OLLAMA_URL, temperature=0.1)
 
     system_message = (
         "Ban la tro ly phap ly. Quy tac bat buoc:\n"
@@ -209,4 +209,3 @@ def _enforce_brief_diff_only(analysis: str) -> str:
     brief = re.sub(r"[:;,-]\s*$", "", brief).strip()
 
     return brief if brief else "Không đủ dữ liệu để kết luận"
-

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import DocumentBadge from '../components/DocumentBadge';
 import { useAppState } from '../state';
 
-const API = "http://localhost:8000";
+const API = "http://127.0.0.1:8000";
 
 export default function DocumentsPage() {
   const fileInputRef = useRef(null);

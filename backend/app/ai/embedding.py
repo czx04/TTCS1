@@ -6,9 +6,14 @@ def build_vector_db(
     reindex: bool,
 ) -> Chroma:
     """Step 5: Build or load Chroma vector DB with Vietnamese embeddings."""
+    model_kwargs = {"device": EMBED_DEVICE}
+    if EMBED_OFFLINE:
+        model_kwargs["local_files_only"] = True
+
     embeddings = HuggingFaceEmbeddings(
         model_name=EMBEDDING_MODEL,
-        model_kwargs={"device": EMBED_DEVICE},
+        cache_folder=EMBED_CACHE_FOLDER,
+        model_kwargs=model_kwargs,
         encode_kwargs={"normalize_embeddings": True},
     )
 

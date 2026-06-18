@@ -60,7 +60,7 @@ export default function ResultsPage() {
   return (
     <div className="result-layout">
       <section className="panel result-summary">
-        <h3>Phần khác nhau ({report.results?.length || 0})</h3>
+        <h3>Phần khác nhau</h3>
         <div className="metrics-row">
           <span>Tổng chunk: {report.total || 0}</span>
           <span>So sánh: {report.compared || 0}</span>

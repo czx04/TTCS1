@@ -1,8 +1,9 @@
 import subprocess
 import time
+import os
 import requests
 
-OLLAMA_URL = "http://localhost:11434"
+from app.ai.config import OLLAMA_MODEL, OLLAMA_OFFLINE, OLLAMA_URL
 
 def is_ollama_running():
     try:
@@ -34,11 +35,26 @@ def start_ollama():
     return False
 
 def ensure_model(model="qwen2.5:7b-instruct-q8_0"):
+    model = os.getenv("OLLAMA_MODEL", model)
     try:
-        requests.post(f"{OLLAMA_URL}/api/pull", json={"name": model})
+        response = requests.get(f"{OLLAMA_URL}/api/tags", timeout=2)
+        response.raise_for_status()
+        models = response.json().get("models", [])
+        local_names = {item.get("name") for item in models} | {item.get("model") for item in models}
+        if model in local_names:
+            print(f"Model {model} ready")
+            return True
+
+        if OLLAMA_OFFLINE:
+            print(f"Model {model} not found locally. Disable OLLAMA_OFFLINE or run: ollama pull {model}")
+            return False
+
+        requests.post(f"{OLLAMA_URL}/api/pull", json={"name": model, "stream": False}, timeout=600)
         print(f"Model {model} ready")
-    except:
-        print("Cannot pull model")
+        return True
+    except Exception as exc:
+        print(f"Cannot prepare model {model}: {exc}")
+        return False
 
 def ensure_ollama():
     if is_ollama_running():
@@ -47,5 +63,4 @@ def ensure_ollama():
         if not start_ollama():
             return False
 
-    ensure_model()
-    return True
+    return ensure_model(OLLAMA_MODEL)

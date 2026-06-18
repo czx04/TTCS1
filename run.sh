@@ -8,6 +8,11 @@ FRONTEND_DIR="$ROOT_DIR/frontend"
 BACKEND_PID=""
 FRONTEND_PID=""
 
+export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
+export TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}"
+export EMBED_OFFLINE="${EMBED_OFFLINE:-1}"
+export OLLAMA_OFFLINE="${OLLAMA_OFFLINE:-1}"
+
 cleanup() {
   echo
   echo "Stopping servers..."
