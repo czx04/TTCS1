@@ -103,6 +103,13 @@ input {
   grid-template-columns: 1fr;
 }
 
+.compare-page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 16px;
+  align-items: start;
+}
+
 .panel {
   background: var(--paper);
   border: 1px solid var(--line);
@@ -227,6 +234,68 @@ input {
   color: var(--muted);
 }
 
+.history-panel {
+  position: sticky;
+  top: 22px;
+}
+
+.session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100vh - 180px);
+  overflow: auto;
+}
+
+.session-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px;
+  background: #fff;
+}
+
+.session-item.active {
+  border-color: var(--brand);
+  background: #f0fdfa;
+}
+
+.session-open-btn,
+.session-delete-btn {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.session-open-btn {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  color: var(--ink);
+}
+
+.session-open-btn strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-open-btn span,
+.session-open-btn small,
+.empty-text {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.session-delete-btn {
+  color: #b91c1c;
+  font-size: 0.82rem;
+}
+
 .result-layout {
   display: grid;
   grid-template-columns: 380px 1fr;
@@ -245,7 +314,7 @@ input {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: calc(100vh - 270px);
+  max-height: 40vh;
   overflow: auto;
 }
 
@@ -267,6 +336,24 @@ input {
 .change-item.active {
   border-color: var(--brand);
   background: #f0fdfa;
+}
+
+.saved-sessions-block {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+
+.compact-head {
+  margin-bottom: 10px;
+}
+
+.compact-head h3 {
+  font-size: 1rem;
+}
+
+.compact-session-list {
+  max-height: 28vh;
 }
 
 .compare-columns {
@@ -373,6 +460,14 @@ input {
 
   .page-grid {
     grid-template-columns: 1fr;
+  }
+
+  .compare-page-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .history-panel {
+    position: static;
   }
 }
 

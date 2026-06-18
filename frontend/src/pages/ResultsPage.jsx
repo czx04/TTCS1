@@ -5,21 +5,25 @@ import { getDiffParts } from '../utils/diff';
 import DiffText from '../components/DiffText';
 
 export default function ResultsPage() {
-  const { report, selectedDocIds, selectedDocs } = useAppState();
+  const {
+    activeSessionId,
+    comparisonSessions,
+    deleteComparisonSession,
+    openComparisonSession,
+    report,
+    selectedDocs,
+  } = useAppState();
   const [activeIndex, setActiveIndex] = useState(0);
   const leftRefs = useRef([]);
   const rightRefs = useRef([]);
 
-  if (!report) {
-    return <Navigate to="/compare" replace />;
-  }
+  const activeSession = useMemo(
+    () => comparisonSessions.find((session) => session.id === activeSessionId),
+    [activeSessionId, comparisonSessions]
+  );
 
-  if (selectedDocIds.length < 2) {
-    return <Navigate to="/compare" replace />;
-  }
-
-  const leftDocName = selectedDocs[0]?.name || report.file_a;
-  const rightDocName = selectedDocs[1]?.name || report.file_b;
+  const leftDocName = selectedDocs[0]?.name || activeSession?.docA?.name || report?.file_a;
+  const rightDocName = selectedDocs[1]?.name || activeSession?.docB?.name || report?.file_b;
 
   const fullA = useMemo(() => buildViewerEntries(report, 'a'), [report]);
   const fullB = useMemo(() => buildViewerEntries(report, 'b'), [report]);
@@ -49,6 +53,10 @@ export default function ResultsPage() {
     }
   }, [activeIndex, leftAnchorMap, rightAnchorMap]);
 
+  if (!report) {
+    return <Navigate to="/compare" replace />;
+  }
+
   return (
     <div className="result-layout">
       <section className="panel result-summary">
@@ -70,10 +78,48 @@ export default function ResultsPage() {
                 {item.change_type === 'added' && '🟢 '}
                 {item.change_type === 'deleted' && '🔴 '}
                 {item.change_type === 'modified' && '🟡 '}
-                {item.analysis}
+                {stripSourceCitation(item.analysis)}
               </p>
             </button>
           ))}
+        </div>
+
+        <div className="saved-sessions-block">
+          <div className="panel-head compact-head">
+            <h3>Phiên đã lưu</h3>
+            <span className="muted">{comparisonSessions.length}</span>
+          </div>
+          {comparisonSessions.length === 0 ? (
+            <p className="empty-text">Chưa có phiên so sánh nào.</p>
+          ) : (
+            <div className="session-list compact-session-list">
+              {comparisonSessions.map((session) => (
+                <article
+                  key={session.id}
+                  className={`session-item ${activeSessionId === session.id ? 'active' : ''}`}
+                >
+                  <button
+                    className="session-open-btn"
+                    onClick={() => {
+                      openComparisonSession(session.id);
+                      setActiveIndex(0);
+                    }}
+                  >
+                    <strong>{session.title}</strong>
+                    <span>{formatSessionTime(session.createdAt)}</span>
+                    <small>{session.report?.results?.length || 0} khác biệt</small>
+                  </button>
+                  <button
+                    className="session-delete-btn"
+                    onClick={() => deleteComparisonSession(session.id)}
+                    aria-label={`Xóa phiên ${session.title}`}
+                  >
+                    Xóa
+                  </button>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -82,7 +128,7 @@ export default function ResultsPage() {
           <h4>{leftDocName}</h4>
           <div className="doc-content">
             {fullA.entries.map((entry, index) => {
-              const item = report.results.find(r => r.article === entry.article);
+              const item = (report.results || []).find(r => r.article === entry.article);
 
               return (
                 <p
@@ -117,7 +163,7 @@ export default function ResultsPage() {
           <h4>{rightDocName}</h4>
           <div className="doc-content">
             {fullB.entries.map((entry, index) => {
-              const item = report.results.find(r => r.article === entry.article);
+              const item = (report.results || []).find(r => r.article === entry.article);
 
               return (
                 <p
@@ -162,6 +208,13 @@ export default function ResultsPage() {
 }
 
 function buildViewerEntries(report, side) {
+  if (!report) {
+    return {
+      isFullText: false,
+      entries: [],
+    };
+  }
+
   const unitCandidates = [
     report[`document_${side}_units`],
     report[`units_${side}`],
@@ -174,15 +227,16 @@ function buildViewerEntries(report, side) {
       isFullText: true,
       entries: units.map((text, index) => ({
         article: `${index + 1}`,
-        text,
+        rawText: text || '',
       })),
     };
   }
 
   const field = side === 'a' ? 'evidence_a' : 'evidence_b';
+  const results = report.results || [];
   return {
     isFullText: false,
-    entries: report.results.map((item) => {
+    entries: results.map((item) => {
       const text = item[field];
 
       return {
@@ -194,6 +248,21 @@ function buildViewerEntries(report, side) {
       };
     }),
   };
+}
+
+function stripSourceCitation(text) {
+  return (text || '')
+    .replace(/\s*\[\s*Nguồn\s*:?[^\]]*\]\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatSessionTime(value) {
+  if (!value) return '';
+  return new Intl.DateTimeFormat('vi-VN', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  }).format(new Date(value));
 }
 
 function buildAnchorMap(results, side, entryCount) {

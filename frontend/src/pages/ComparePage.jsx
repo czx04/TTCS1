@@ -7,16 +7,29 @@ const API = "http://localhost:8000";
 
 export default function ComparePage() {
   const navigate = useNavigate();
-  const { documents, selectedDocIds, selectedDocs, toggleSelectDoc, clearSelection, setReport } = useAppState();
+  const {
+    activeSessionId,
+    comparisonSessions,
+    deleteComparisonSession,
+    documents,
+    openComparisonSession,
+    saveComparisonSession,
+    selectedDocIds,
+    selectedDocs,
+    toggleSelectDoc,
+    clearSelection,
+  } = useAppState();
   const [loading, setLoading] = useState(false);
 
-  const canCompare = selectedDocIds.length === 2;
+  const canCompare = selectedDocs.length === 2;
   const compareHint = useMemo(() => {
-    if (selectedDocIds.length < 2) return 'Chọn đúng 2 tài liệu để bật nút Compare.';
+    if (selectedDocs.length < 2) return 'Chọn đúng 2 tài liệu để bật nút Compare.';
     return `${selectedDocs[0].name} vs ${selectedDocs[1].name}`;
-  }, [selectedDocIds.length, selectedDocs]);
+  }, [selectedDocs]);
 
   const handleCompare = async () => {
+    if (!canCompare) return;
+
     try {
       setLoading(true);
 
@@ -40,7 +53,7 @@ export default function ComparePage() {
         throw new Error(data.detail || "Compare failed");
       }
 
-      setReport(data);
+      saveComparisonSession(data, selectedDocs);
 
       navigate('/results');
 
@@ -53,7 +66,7 @@ export default function ComparePage() {
   };
 
   return (
-    <div className="page-grid single-column">
+    <div className="compare-page-grid">
       <section className="panel">
         <div className="panel-head">
           <h3>Chọn 2 tài liệu để so sánh</h3>
@@ -93,6 +106,53 @@ export default function ComparePage() {
           </button>
         </div>
       </section>
+
+      <section className="panel history-panel">
+        <div className="panel-head">
+          <h3>Phiên đã so sánh</h3>
+          <span className="muted">{comparisonSessions.length} phiên</span>
+        </div>
+
+        {comparisonSessions.length === 0 ? (
+          <p className="empty-text">Chưa có phiên so sánh nào.</p>
+        ) : (
+          <div className="session-list">
+            {comparisonSessions.map((session) => (
+              <article
+                key={session.id}
+                className={`session-item ${activeSessionId === session.id ? 'active' : ''}`}
+              >
+                <button
+                  className="session-open-btn"
+                  onClick={() => {
+                    openComparisonSession(session.id);
+                    navigate('/results');
+                  }}
+                >
+                  <strong>{session.title}</strong>
+                  <span>{formatSessionTime(session.createdAt)}</span>
+                  <small>{session.report?.results?.length || 0} khác biệt</small>
+                </button>
+                <button
+                  className="session-delete-btn"
+                  onClick={() => deleteComparisonSession(session.id)}
+                  aria-label={`Xóa phiên ${session.title}`}
+                >
+                  Xóa
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
+}
+
+function formatSessionTime(value) {
+  if (!value) return '';
+  return new Intl.DateTimeFormat('vi-VN', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  }).format(new Date(value));
 }

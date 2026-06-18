@@ -1,18 +1,17 @@
 import { createContext, useContext, useMemo, useState } from 'react';
-import { mockDocuments, mockReport } from './data/mockData';
 
 const AppStateContext = createContext(null);
+const COMPARISON_SESSIONS_KEY = 'comparison_sessions';
 
 export function AppStateProvider({ children }) {
-  // const [isAuthenticated, setIsAuthenticated] = useState(false); // origin
   const [isAuthenticated, setIsAuthenticated] = useState(
     !!localStorage.getItem("access_token")
   );
-  // const [documents, setDocuments] = useState(mockDocuments);
   const [documents, setDocuments] = useState([]);
   const [selectedDocIds, setSelectedDocIds] = useState([]);
-  // const [report] = useState(mockReport); // origin
   const [report, setReport] = useState(null);
+  const [activeSessionId, setActiveSessionId] = useState(null);
+  const [comparisonSessions, setComparisonSessions] = useState(readComparisonSessions);
 
   const login = () => setIsAuthenticated(true);
   const logout = () => {
@@ -21,21 +20,9 @@ export function AppStateProvider({ children }) {
     setSelectedDocIds([]);
   };
 
-  // const addUploadedFiles = (files) => {
-  //   const newItems = files.map((file, index) => ({
-  //     id: `${Date.now()}-${index}`,
-  //     name: file.name,
-  //     type: file.type || inferType(file.name),
-  //     size: `${(file.size / 1024).toFixed(1)} KB`,
-  //     uploadedAt: new Date().toLocaleString('vi-VN'),
-  //     status: 'ready',
-  //     source: 'local-upload',
-  //   }));
-  //   setDocuments((prev) => [...newItems, ...prev]);
-  // };
   const setDocumentsFromServer = (docs) => {
-  setDocuments(docs);
-};
+    setDocuments(docs);
+  };
 
   const addUploadedFiles = (newDocs) => {
     setDocuments(prev => [...newDocs, ...prev]);
@@ -56,15 +43,56 @@ export function AppStateProvider({ children }) {
   const clearSelection = () => setSelectedDocIds([]);
 
   const selectedDocs = useMemo(
-    () => documents.filter((doc) => selectedDocIds.includes(doc.id)),
+    () => selectedDocIds.map((id) => documents.find((doc) => doc.id === id)).filter(Boolean),
     [documents, selectedDocIds]
   );
+
+  const saveComparisonSession = (nextReport, docs) => {
+    const [docA, docB] = docs;
+    const session = {
+      id: `${Date.now()}`,
+      createdAt: new Date().toISOString(),
+      title: `${docA?.name || nextReport.file_a || 'Tài liệu A'} vs ${docB?.name || nextReport.file_b || 'Tài liệu B'}`,
+      docA: docA ? pickDocumentSnapshot(docA) : { name: nextReport.file_a },
+      docB: docB ? pickDocumentSnapshot(docB) : { name: nextReport.file_b },
+      report: nextReport,
+    };
+
+    const nextSessions = [session, ...comparisonSessions].slice(0, 20);
+    persistComparisonSessions(nextSessions);
+    setComparisonSessions(nextSessions);
+    setActiveSessionId(session.id);
+    setReport(nextReport);
+
+    return session;
+  };
+
+  const openComparisonSession = (sessionId) => {
+    const session = comparisonSessions.find((item) => item.id === sessionId);
+    if (!session) return;
+
+    setActiveSessionId(session.id);
+    setReport(session.report);
+  };
+
+  const deleteComparisonSession = (sessionId) => {
+    const nextSessions = comparisonSessions.filter((item) => item.id !== sessionId);
+    persistComparisonSessions(nextSessions);
+    setComparisonSessions(nextSessions);
+
+    if (activeSessionId === sessionId) {
+      setActiveSessionId(null);
+      setReport(null);
+    }
+  };
 
   const value = {
     isAuthenticated,
     documents,
     report,
     setReport,
+    activeSessionId,
+    comparisonSessions,
     selectedDocIds,
     selectedDocs,
     login,
@@ -73,18 +101,36 @@ export function AppStateProvider({ children }) {
     toggleSelectDoc,
     clearSelection,
     setDocumentsFromServer,
+    saveComparisonSession,
+    openComparisonSession,
+    deleteComparisonSession,
   };
 
   return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
 }
 
-function inferType(fileName) {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith('.pdf')) return 'application/pdf';
-  if (lower.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-  if (lower.endsWith('.doc')) return 'application/msword';
-  if (lower.endsWith('.txt')) return 'text/plain';
-  return 'application/octet-stream';
+function readComparisonSessions() {
+  try {
+    const value = localStorage.getItem(COMPARISON_SESSIONS_KEY);
+    const sessions = value ? JSON.parse(value) : [];
+    return Array.isArray(sessions) ? sessions : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistComparisonSessions(sessions) {
+  localStorage.setItem(COMPARISON_SESSIONS_KEY, JSON.stringify(sessions));
+}
+
+function pickDocumentSnapshot(doc) {
+  return {
+    id: doc.id,
+    name: doc.name,
+    size: doc.size,
+    uploadedAt: doc.uploadedAt,
+    status: doc.status,
+  };
 }
 
 export function useAppState() {
